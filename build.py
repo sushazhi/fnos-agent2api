@@ -9,7 +9,9 @@
 
 与 D:\\fnos 下成熟项目一致的工程约定:
   * 中间产物全部落 .local-build/（已 gitignore）: fnpack / 编译产物 / stage
-  * fnpack 自动下载（官方 static2.fnnas.com，1.2.3）
+  * fnpack 自动下载（官方 static2.fnnas.com，1.3.4）
+  * fnpack 1.3.x 默认用本机开发者证书签名 → 本仓库固定 --nosign（见 fnpack_build_args）
+  * fnpack 1.3.x 只接受 x.y.z / x.y.z-<整数> 版本号 → 组装前硬失败（见 check_pack_version）
   * Windows 上 fnpack 产出 0666 → 打包后重建 tar，重写可执行位
   * fnpack 只打包它 schema 认识的根文件 → 补回 UPSTREAM.txt
   * manifest 取值中的 ASCII 分号会被 fnpack 静默截断 → 构建期硬失败
@@ -37,7 +39,7 @@
     python build.py --fetch-source     # 只拉上游 tag 源码（source 模式编二进制前用）
     python build.py --sync-upstream    # 取上游产物并同步面板进 app/ui
     python build.py --sync-upstream-src  # 改从上游 tag 源码同步面板（核对用）
-    python build.py --version 3.3.0-beta.4-1  # 覆盖版本号
+    python build.py --version 3.5.2  # 覆盖版本号（约定与上游一致：x.y.z，不带 -N 后缀）
 
 上游内容怎么进来:
     * app/ui/（面板）**不在仓库里**（2026-10-20 起），只有本项目自己的
@@ -371,8 +373,14 @@ UI_REQUIRED = (
     "ui/config",
 )
 
-FNPACK_BASE = "https://static2.fnnas.com/fnpack/fnpack-1.2.3"
-FNPACK_VER = "1.2.3"
+FNPACK_BASE = "https://static2.fnnas.com/fnpack/fnpack-1.3.4"
+FNPACK_VER = "1.3.4"
+# fnpack 1.3.x 的 manifest 版本号规则（2026-12-04 实测 1.3.4）：x.y.z 或 x.y.z-<整数>，
+# 其余写法在 build 阶段才报 `Invalid version "...". Expected format: x.y.z[-r]`。
+# 本仓库的约定更窄：**版本号就是上游版本**（3.6.1），不追加 `-N` 打包序号 ——
+# 应用中心里「应用版本」与「集成了哪个上游」因此一眼对得上。预发布上游
+# （3.3.0-beta.x）既不符合本仓库约定、也过不了 fnpack，一律硬失败。
+FNPACK_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-\d+)?$")
 
 # 上游 HTML 里资源引用的形态。fngateway 的 htmlAttrRe 依赖**裸相对路径**
 # （src="islands/ui.js"，不带前导 / 或 ./）。上游若改成 /islands/ui.js，
@@ -510,8 +518,9 @@ def read_manifest_version():
 
 
 # fnpack 的 manifest 解析器把 ASCII 分号 `;` 当成取值终止符：值里第一个 `;`
-# 之后的内容被静默丢弃（实测 fnpack 1.2.3，见 D:\\fnos 下项目的真实事故：
-# changelog 里写了 `&lt;标识&gt;`，2672 字符只剩 1092 字符进包）。
+# 之后的内容被静默丢弃（1.2.3 实测，见 D:\\fnos 下项目的真实事故：changelog 里
+# 写了 `&lt;标识&gt;`，2672 字符只剩 1092 字符进包）。2026-12-04 用 1.3.4 复测，
+# 行为不变（`test_semi = foo;bar` 进包只剩 `foo`）—— 升级没修这条，守卫照旧。
 # 危害是完全静默，因此这里做成构建期硬失败。
 MANIFEST_VALUE_TERMINATORS = (";",)
 
@@ -2084,8 +2093,9 @@ def assemble(arch, version):
 def fnpack_platform_arch():
     """官方 fnpack 的平台文件名规则（Linux arm64 的文件名是 arm，不是 arm64）。
 
-    2026-09 实测: fnpack-1.2.3-linux-arm 返回 200，-linux-arm64 返回 404。
-    （官方文档正文写的是 arm64，以实际文件名为准。）
+    2026-12-04 实测（1.3.4）: -linux-arm 返回 200，-linux-arm64 返回 404；
+    三个平台 × 两架构的 1.3.4 下载链接都存在（windows/linux/darwin、
+    amd64/arm，darwin 用 arm64）。官方文档正文仍写 arm64，以实际文件名为准。
     """
     s = platform.system().lower()
     if s.startswith("win"):
@@ -2097,31 +2107,48 @@ def fnpack_platform_arch():
     return "linux", "arm" if m in ("aarch64", "arm64") else "amd64"
 
 
+def fnpack_cache_name():
+    """本地缓存的 fnpack 文件名（**带版本号**）。
+
+    缓存名不带版本会踩静默坑：机器上留着 1.2.3 的 `.local-build/tools/fnpack`，
+    pin 换成 1.3.4 之后照样先命中那个旧二进制 —— 打包「成功」，但签名开关、
+    版本号校验全是旧行为。所以缓存与 PATH 查找都用带版本的名字。
+    """
+    is_win = platform.system().lower().startswith("win")
+    return f"fnpack-{FNPACK_VER}" + (".exe" if is_win else "")
+
+
 def get_fnpack():
     is_win = platform.system().lower().startswith("win")
-    name = "fnpack.exe" if is_win else "fnpack"
+    name = fnpack_cache_name()
 
     tools = os.path.join(BUILD_DIR, "tools")
-    for cand in (os.path.join(tools, name), os.path.join(tools, "fnpack")):
-        if os.path.exists(cand):
-            return cand
+    cached = os.path.join(tools, name)
+    if os.path.exists(cached) and os.path.getsize(cached) > 0:
+        return cached
 
-    found = shutil.which("fnpack")
+    # 旧约定留下的不带版本缓存：**不复用**，只提示一次，免得再被静默选中。
+    for old in ("fnpack", "fnpack.exe"):
+        old_path = os.path.join(tools, old)
+        if os.path.exists(old_path):
+            log(f"  忽略旧缓存 {old_path}（缓存已改为按版本命名，删掉即可）")
+
+    found = shutil.which(name)
     if found:
         return found
 
     plat, arch = fnpack_platform_arch()
     url = f"{FNPACK_BASE}-{plat}-{arch}"
     os.makedirs(tools, exist_ok=True)
-    dest = os.path.join(tools, name)
-    log(f"  本地无 fnpack，自动下载 {plat}-{arch} ...")
+    dest = cached
+    log(f"  本地无 fnpack {FNPACK_VER}，自动下载 {plat}-{arch} ...")
     try:
         import urllib.request
         with urllib.request.urlopen(url, timeout=120) as r, open(dest, "wb") as f:
             shutil.copyfileobj(r, f)
     except Exception as e:
         log(f"  ERROR: 无法获取 fnpack: {e}")
-        log("  可手动下载后放到 .local-build/tools/fnpack 或加入 PATH：")
+        log(f"  可手动下载后放到 {cached}，或把同名可执行文件加入 PATH：")
         log(f"      {url}")
         sys.exit(1)
     if not os.path.exists(dest) or os.path.getsize(dest) == 0:
@@ -2130,6 +2157,88 @@ def get_fnpack():
     if not is_win:
         os.chmod(dest, 0o755)
     return dest
+
+
+def check_pack_version(version):
+    """版本号必须能被 fnpack 接受，而且要在组装/下载之前就失败。
+
+    fnpack 1.3.4 自己会校验 manifest 的 version：只接受 x.y.z 或 x.y.z-<整数>，
+    其余一律在「压缩落盘」阶段才报 `Invalid version ...`。那条报错发生在所有
+    预检与组装之后，读起来也不像「改哪一行」，所以这里提前拦下来，并把可选项
+    写清楚（尤其是预发布上游 —— 本仓库跟过 3.3.0-beta.x，从 1.3.4 起不能再用
+    预发布串当包版本）。
+
+    本仓库的约定是**版本号 == 上游版本**（3.6.1），不追加 `-N` 打包序号；
+    `-N` 只是 fnpack 允许、留给人工应急的写法，`tools/check_workflow.py`
+    会把 manifest 里重新出现的后缀判成异常。
+    """
+    if FNPACK_VERSION_RE.match(version):
+        return
+    log(f"ERROR: 版本号 {version!r} 不是 fnpack {FNPACK_VER} 接受的形式")
+    log("  fnpack 1.3.x 只接受 x.y.z 或 x.y.z-<整数>（r 是整数打包序号）：")
+    log("    · 本仓库写法  3.6.1          ✅（与上游 tag 一致，不带后缀）")
+    log("    · 预发布      3.6.0-beta.1   ❌（预发布段只能出现在 changelog / UPSTREAM.txt）")
+    log("  要跟预发布上游，就把 manifest 的 version 写成对应的正式版数字（如 3.6.0），")
+    log("  并在 changelog 里写明集成的上游 tag；或者把 FNPACK_VER 退回 1.2.3。")
+    sys.exit(1)
+
+
+def fnpack_build_args(fnpack):
+    """`fnpack build` 的额外参数：固定 `--nosign`（1.2.x 没有这个开关）。
+
+    fnpack 1.3.x 起打包默认用本机导入的开发者证书签名。本仓库**不能**用签名包：
+    产物还要过 fix_fpk_modes() 后处理 —— 重建外层 tar、重压 app.tgz、补回
+    UPSTREAM.txt / LICENSE.upstream。签过名的包里 META-INF/checksums.json 记着
+    app.tgz 等文件的 sha256，任何一字节改动都会让签名失效（表现是 fnOS 安装时
+    「安装文件校验失败」），所以这里始终产出未签名包。签名要等后处理能挪进
+    stage（即 fnpack 愿意打包它们）之后才谈得上，背景见 README §2.5。
+    """
+    proc = subprocess.run([fnpack, "build", "--help"], capture_output=True)
+    help_text = ((proc.stdout or b"") + (proc.stderr or b"")).decode("utf-8", "replace")
+    return ["--nosign"] if "--nosign" in help_text else []
+
+
+def run_fnpack(fnpack, cwd, out_path):
+    """跑 fnpack build，返回 (ok, 输出文本)。
+
+    Windows 上默认临时目录可能不可用（实测 1.3.4：`Create tmp dir ...:
+    Access is denied`），此时换到 .local-build/ 下的独立临时目录重试一次。
+    备用目录必须落在 stage 之外 —— fnpack 会把打包目录整体复制进自己的临时
+    目录，临时目录若在打包目录里面就会无限递归。
+    只有「临时目录/权限」这类环境问题才重试；版本号之类的确定性失败重试只是
+    白拷一遍打包目录。
+    """
+    build_args = fnpack_build_args(fnpack)
+    scratch = os.path.join(BUILD_DIR, "fnpack-tmp")
+    attempts = [(None, None), ("独立临时目录", scratch)]
+
+    last = ""
+    for label, tmp in attempts:
+        env = dict(os.environ)
+        if tmp:
+            os.makedirs(tmp, exist_ok=True)
+            env["TEMP"] = env["TMP"] = env["TMPDIR"] = tmp
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        if label:
+            log(f"  fnpack build 失败，换{label}重试 ...")
+        proc = subprocess.run([fnpack, "build", *build_args, "-d", "."],
+                              cwd=cwd, capture_output=True, env=env)
+        last = ((proc.stdout or b"") + (proc.stderr or b"")).decode("utf-8", "replace")
+        if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+            # fnpack 1.2.x 失败也返回 0，所以「文件存在」还要加一道结构检查：
+            # 半截包在这里就拦住，别等后面 verify_fpk 抛 traceback。
+            try:
+                with tarfile.open(out_path, "r:gz") as t:
+                    got = set(t.getnames())
+                if {"manifest", "app.tgz"} <= got:
+                    return True, last
+                last += "\n包不完整：缺少 manifest / app.tgz"
+            except Exception as e:
+                last += f"\n包不完整：{e}"
+        if not re.search(r"Access is denied|Permission denied|Create tmp dir", last):
+            break
+    return False, last
 
 
 NEED_EXEC_OUTER = re.compile(r"^cmd/[^/]+$")
@@ -2462,6 +2571,10 @@ def main():
             "构建时自动注入，无需提交进仓库）")
         return
 
+    # 只有走到「预检 + 打包」才要求版本号能被 fnpack 接受：--fetch-* / --sync-*
+    # 是维护操作，不该因为 manifest 里暂时写着预发布串而被拦。
+    check_pack_version(version)
+
     log(f"[1/6] 上游面板来自 .local-build/upstream-bundle-<arch>/ui/（{upstream_mode()} 模式，"
         f"构建时注入；不读仓库 app/ui）")
     log("[2/6] 文本卫生（编码/换行）...")
@@ -2486,18 +2599,16 @@ def main():
         return
 
     fnpack = get_fnpack()
+    log(f"  fnpack: {os.path.basename(fnpack)}")
 
     for a in arches:
         log(f"[打包] 组装 + fnpack ({a}) ...")
         assemble(a, version)
 
         raw = os.path.join(STAGE_DIR, f"{APP_NAME}.fpk")
-        if os.path.exists(raw):
-            os.remove(raw)
         log(f"  fnpack build ({a}) ...")
-        proc = subprocess.run([fnpack, "build", "-d", "."], cwd=STAGE_DIR, capture_output=True)
-        out_text = ((proc.stdout or b"") + (proc.stderr or b"")).decode("utf-8", "replace")
-        if not os.path.exists(raw):
+        ok, out_text = run_fnpack(fnpack, STAGE_DIR, raw)
+        if not ok:
             log(f"  ERROR: fnpack 失败\n{out_text[:1500]}")
             sys.exit(1)
 

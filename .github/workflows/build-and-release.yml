@@ -435,15 +435,19 @@ jobs:
 
       - name: Download fnpack
         run: |
-          FNPACK_URL="https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64"
+          # 与 build.py 的 FNPACK_VER 保持一致（本地不存在时 build.py 也下这个版本）；
+          # 缓存文件名带版本号，与 build.py 的 fnpack_cache_name() 同构。
+          # 1.3.x 默认用开发者证书签名，但 build.py 固定走 --nosign（产物还要做
+          # tar 后处理，签过的包一改就校验失败），所以 runner 上不需要证书。
+          FNPACK_URL="https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64"
           mkdir -p .local-build/tools
-          wget -q "$FNPACK_URL" -O .local-build/tools/fnpack
-          if [ ! -s .local-build/tools/fnpack ]; then
+          wget -q "$FNPACK_URL" -O .local-build/tools/fnpack-1.3.4
+          if [ ! -s .local-build/tools/fnpack-1.3.4 ]; then
             echo "ERROR: fnpack download failed or file is empty"
             exit 1
           fi
-          chmod +x .local-build/tools/fnpack
-          echo "fnpack downloaded ($(stat -c%s .local-build/tools/fnpack) bytes)"
+          chmod +x .local-build/tools/fnpack-1.3.4
+          echo "fnpack downloaded ($(stat -c%s .local-build/tools/fnpack-1.3.4) bytes)"
 
       # 取上游产物、核对面板溯源并跑全部预检。面板来源同样由模式决定：
       #   release → 官方包里解出的 ui/（与二进制同出一次上游发布）；

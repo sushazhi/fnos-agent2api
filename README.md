@@ -3,7 +3,7 @@
 把上游 [aimod-cc/Agent2API](https://github.com/aimod-cc/Agent2API) 打包成飞牛 fnOS 原生应用（`.fpk`），以统一网关接入桌面。上游是 Rust 单文件静态二进制，自带 Web 控制台，内置 17 家 AI 客户端提供商适配（工作台/IDE 类客户端，另支持自定义），把客户端登录态复用成标准 OpenAI 兼容接口。
 
 - 本仓库只含飞牛适配层；上游源码与 WebUI 都不入库，面板构建时从官方包注入。
-- 当前版本 `3.3.0-beta.4-1`（约定「上游版本-N」）。个人自用项目；上游许可是 **AGPL-3.0**（自 v3.3.0-beta.2 起，此前为 MIT + 使用声明），见 §5。
+- 当前版本 `3.6.1`（与上游 tag 一致：`UPSTREAM_VERSION` 是什么，manifest 就是什么，**不追加 `-N` 打包序号**）。个人自用项目；上游许可是 **AGPL-3.0**（自 v3.3.0-beta.2 起，此前为 MIT + 使用声明），见 §5。
 - 上游仓库迁过两次：`aimod-cc/agent2api` →（2026-10-18）`Agent2API/agent2api` →（2026-10-24，因 Agent2API 账号消失）**迁回 `aimod-cc/Agent2API`**，现已可达，CI 定时跟进重新可用。⚠️ 但面板不入库，**干净克隆仍必须先让官方包落地**（§2.2）。
 
 ## 1. 架构
@@ -45,7 +45,7 @@ OpenAI SDK ──http──> http://<飞牛IP>:3065/v1 ────────�
 
 ### 2.1 前置条件与命令
 
-不需要 Rust / WSL / Docker —— 上游多数版本自己发官方 Linux 服务端包，CI 直接取包；只在上游**没发**官方包时才就地交叉编译（见 §2.3）。本机只需要 Go ≥ 1.27（纯标准库）、Python ≥ 3.8、`fnpack`（自动下载）。glibc：上游要 ≥ 2.34，飞牛 2.36，满足。
+不需要 Rust / WSL / Docker —— 上游多数版本自己发官方 Linux 服务端包，CI 直接取包；只在上游**没发**官方包时才就地交叉编译（见 §2.3）。本机只需要 Go ≥ 1.27（纯标准库）、Python ≥ 3.8、`fnpack`（自动下载 1.3.4，见 §2.5）。glibc：上游要 ≥ 2.34，飞牛 2.36，满足。
 
 ```powershell
 pwsh -File fngateway\build.ps1 -Version 3.3.0-beta.4-1   # 出 fngateway 双架构
@@ -98,6 +98,17 @@ cd fngateway; go vet ./...; go test ./...        # 37 个测试
 「编译能过、真机才炸」的静默缺陷一律做成硬失败：文本卫生（CRLF/BOM）、manifest 取值里的 `;`、图标缺失、**入口页引用闭合**（`index/login/m.html` 里每个站内引用——含 `srcset`——都必须能在面板树里解析到，不再钉“某版有哪些文件”）、i18n 按页面实际注入路径逐语言核、面板树哈希漂移、上游版本不符、上游二进制与 bin sidecar 溯源不符（release 模式来自官方包，source 模式由本流水线自编）、四处契约不一致、二进制架构与替身检测、打包后解包复核（ELF/可执行位/权限/manifest 逐值）、workflow 静态错误、`bump_upstream.py` 改完仍读到旧常量（CPython 只按 mtime 整秒 + 字节数判 `.pyc`）。
 
 守卫本身也有回归测试：`tools/test_webui_guard.py` 用合成树固定 3.3 / 3.4 / 3.5 三种真实 i18n 形态 + 六个负例，两个 workflow 都会先跑它。`tools/smoke_panel.py` 在打包前用**这个二进制 + 进包形态的面板**起一次服务（上游面板 + `app/ui` 本地条目，脚本内 `stage_ui()` 现场装配；别直接传 `--ui app/ui`，那不是完整面板），确认入口页与它引用的每个静态资源都取得到（404 就是「打包成功、装上去半残」），但不等同于旧面板 + 新服务端的业务语义兼容测试。
+
+### 2.5 构建工具链：fnpack 1.3.4
+
+`build.py` 的 `FNPACK_VER` / `FNPACK_BASE` 钉在 **1.3.4**（官方 2026-12-03 发布，修掉 1.3.3 在 Windows 上「只读句柄调 `Sync()` → `Access is denied`、必失败且退出码仍为 0」的 bug）。本地没有时自动下载；CI 的 `Download fnpack` 步骤预下载同一版本，改版本号时两处要一起改。缓存按版本命名（`.local-build/tools/fnpack-1.3.4[.exe]`），机器上残留的不带版本 `fnpack`/`fnpack.exe` 会被明确忽略 —— 否则 pin 升了、实际仍在用旧二进制，签名开关与版本号校验都是旧行为。
+
+1.3.x 带来两个与旧版不同的行为，本仓库的选择如下：
+
+- **签名**：1.3.3 起 `fnpack build` 默认用构建机导入的开发者证书（`fnpack cert import`）给 `.fpk` 签名，没有证书就直接失败。本仓库**固定 `--nosign`**（`fnpack_build_args()`）：产物还要过 `fix_fpk_modes()` 后处理 —— 重建外层 tar、重压 `app.tgz`、补回 `UPSTREAM.txt` / `LICENSE.upstream`（详见 build.py 文件头的工程约定），而签名包里的 `META-INF/checksums.json` 记着 `app.tgz` 等文件的 sha256，改动一字节就等于签名作废（fnOS 会报「安装文件校验失败」）。代价是未签名包在支持校验的 fnOS 上手动安装会提示「未经验证应用安全提示」—— 与 1.2.3 时代同一形态，不是本次升级带来的回归。要出签名包，得先把后处理挪进 stage（署名文件进 `app.tgz`），并确认 fnpack 在 Linux/macOS 上会保留可执行位（本仓库只实测过 Windows 的 0666），再让 CI 配上证书 secret，属于独立改动。
+- **版本号**：本仓库约定**版本号 = 上游版本**（如 `3.6.1`），不追加 `-N` 打包序号；`bump_upstream.py` 现在直接写上游版本，`tools/check_workflow.py` 会把 manifest 里重新出现的后缀判成异常。fnpack 1.3.4 自身接受 `x.y.z` 或 `x.y.z-<整数>`，预发布串（`3.6.0-beta.1`）在压缩阶段才报 `Invalid version` —— `check_pack_version()` 在组装/下载之前就拦下来并给出改法；`bump_upstream.py` 遇到预发布上游同样**在改任何文件之前**退出，避免留下打不出包的 manifest 或派发非法 tag。`manifest` 取值里的 ASCII `;` 仍会被静默截断（2026-12-04 用 1.3.4 复测），原有守卫不变。
+
+Windows 上若默认临时目录不可写（`Create tmp dir ...: Access is denied`），`run_fnpack()` 会换到 `.local-build/fnpack-tmp/` 重试一次 —— 备用目录必须在 stage 之外，否则 fnpack 会把临时目录连同打包目录递归复制。
 
 ## 3. 安装与使用
 

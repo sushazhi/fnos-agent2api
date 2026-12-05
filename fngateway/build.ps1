@@ -25,12 +25,21 @@ $env:GOOS = "linux"
 
 $ldflags = "-s -w -X main.version=$Version"
 
-foreach ($arch in @("amd64", "arm64")) {
-    $env:GOARCH = $arch
-    $out = Join-Path $OutDir "fngateway-linux-$arch"
-    Write-Host "==> linux/$arch -> $out" -ForegroundColor Cyan
-    & $go build -trimpath -ldflags $ldflags -o $out .
-    if ($LASTEXITCODE -ne 0) { throw "构建 linux/$arch 失败" }
+# 从仓库根目录跑 `pwsh -File fngateway\build.ps1` 也要能用：`go build .` 的
+# 「.」是当前目录，不是脚本目录，所以先切到 fngateway/ 再编（README §2.1 的用法
+# 就是根目录调用；不切的话 Go 会报 cannot find main module）。
+Push-Location $here
+try {
+    foreach ($arch in @("amd64", "arm64")) {
+        $env:GOARCH = $arch
+        $out = Join-Path $OutDir "fngateway-linux-$arch"
+        Write-Host "==> linux/$arch -> $out" -ForegroundColor Cyan
+        & $go build -trimpath -ldflags $ldflags -o $out .
+        if ($LASTEXITCODE -ne 0) { throw "构建 linux/$arch 失败" }
+    }
+}
+finally {
+    Pop-Location
 }
 
 Get-ChildItem $OutDir -Filter "fngateway-linux-*" |

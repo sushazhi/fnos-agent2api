@@ -12,8 +12,11 @@
   4. build.py  UPSTREAM_UI_SHA256       —— 面板树的哈希（上游改一个字节就变）
   5. build.py  UPSTREAM_UI_TAG          —— 面板 pin（空 = 跟随二进制 tag；
                                             --keep-ui 时固定为当前面板版本）
-  6. manifest  version                  —— 上游版本-N（预发布时为 x.y.z-pre-N），
-                                            其中上游版本段必须等于 build.py 的 pin
+  6. manifest  version                  —— 与上游版本一致（x.y.z，**不追加 -N**
+                                            打包序号）。fnpack 1.3.4 起只接受
+                                            x.y.z 或 x.y.z-<整数>：预发布上游
+                                            （x.y.z-pre）拿来的版本号会被拒绝，
+                                            脚本会在改文件之前硬失败
   7. manifest  changelog                —— 版本说明（同时是 Release notes 的来源）
 
 人工做这几步既繁琐又容易漏 —— 尤其第 3、4 项：两个哈希都得先下载上游产物、
@@ -757,10 +760,26 @@ def main():
     update = newer or force
     target_up = ver_str(latest if newer else cur)
     upstream_tag = f"v{target_up}"
-    app_version = f"{target_up}-1"
+    # 应用版本 == 上游版本（x.y.z），**不追加 -N 打包序号**：fnOS 应用中心按这个
+    # 字符串展示与比较，带序号的写法（如 3.6.1-1）会让「应用版本」与「集成了哪个
+    # 上游」两件事看起来不一致。fnpack 虽然也接受 x.y.z-<整数>，但本仓库不用。
+    app_version = target_up
     if not newer:
-        # 上游没新版本：目标版本沿用 manifest 里现有的（可能是 -2、-3 这种重打包）
+        # 上游没新版本：目标版本沿用 manifest 里现有的（人工改高过的版本）
         app_version = manifest_version(read_manifest())
+
+    # fnpack 1.3.4 起只接受 x.y.z / x.y.z-<整数>，预发布上游不能再直接当包版本
+    #（`3.6.0-beta.1` 会被 fnpack 拒绝，而且是在压缩阶段才报）。在这里失败，
+    # 是为了**在改任何文件之前**停住：否则会留下一个打不出包的 manifest，CI 还会
+    # 拿这个非法版本去派发构建。跟预发布上游时只能手工把 version 写成数字形式
+    #（如 3.6.0）并在 changelog 里写明上游 tag。
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-\d+)?", app_version):
+        raise SystemExit(
+            f"ERROR: 应用版本 {app_version!r} 不符合 fnpack 1.3.4 的要求\n"
+            f"  它只接受 x.y.z 或 x.y.z-<整数>；上游 {ver_str(latest)} 是预发布，"
+            f"直接拿它当版本号打不出包。\n"
+            f"  处理方式：等上游正式版；或手工把 manifest 的 version 改成数字形式"
+            f"（如 3.6.0）并在 changelog 写明集成的是 {upstream_tag}。")
 
     log(f" 判定: {'有新版本' if newer else '已是最新'}"
         f"{'（--force 仍重打一次）' if force and not newer else ''}")
