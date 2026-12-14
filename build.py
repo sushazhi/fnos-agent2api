@@ -108,7 +108,7 @@ APP_NAME = "agent2api"
 #  v3.0.8，而 3.0.8 < 3.3.0-beta.4 恒成立，于是每天判定「已是最新」，
 #  beta.5 根本进不了候选集 —— 就是「Actions 检查不到上游更新」的真因。）
 UPSTREAM_REPO = "aimod-cc/Agent2API"
-UPSTREAM_VERSION = "3.6.9"
+UPSTREAM_VERSION = "3.6.10"
 UPSTREAM_TAG = f"v{UPSTREAM_VERSION}"
 
 # --- 面板 pin：可以独立于二进制 pin（「只更新服务端」）-----------------------
@@ -185,8 +185,8 @@ UPSTREAM_URLS = upstream_urls()
 # 升级上游时由 tools/bump_upstream.py 连同版本号一起改写。
 UPSTREAM_BUNDLE_ASSET = "agent2api-server-linux-{arch}.tar.gz"
 UPSTREAM_BUNDLE_SHA256 = {
-    "amd64": "80d4b2b3f99f8732db166328b4c4842f6789e26281b3421e7197bf69406c601b",
-    "arm64": "f0065537046bdb82a256c95ce853ad946a7a848f2aa8332f54f2de3e8e317488",
+    "amd64": "7eb1e46c7cd1df05c44386a24fdbbdaa2a406cc964389e6f8ce8ff8fc7c2dc75",
+    "arm64": "c123d254ec9917084bd7cd1feaa4d1bce14852b47d84abd4ea01e54b4ba1c91c",
 }
 
 # --- 上游产物形态：有官方包用官方包，没有就从 tag 源码编 ---
@@ -275,7 +275,7 @@ def bundle_urls(arch, tag=None):
 # 这是一个**漂移探针**：取上游面板后按此哈希核对，本地也核对已提交的副本。
 # 上游若改动面板（哪怕只改一个字节），这里立刻构建期失败，逼我们人工确认
 # 「面板形态是否还是 fngateway 能改写的那一种」，而不是等到真机上白屏才发现。
-UPSTREAM_UI_SHA256 = "c86ca2f50073d704910ec07819e6a715b047509e18c390a6448898b993a7f66b"
+UPSTREAM_UI_SHA256 = "67a1e72374adfd494ec395051896dadc955b18c167681c3db4b0d82d1b2e0225"
 
 # app/ui 下属于本项目、**不属于**上游 WebUI 的条目（同步时不能被上游覆盖）。
 #
