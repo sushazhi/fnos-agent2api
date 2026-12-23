@@ -1955,6 +1955,17 @@ def check_binaries(arches, need_gateway=True):
                         "python build.py --fetch-binaries 从上游官方包取")
                 problems.append(f"缺少产物 {name} —— {hint}")
                 continue
+            # 可执行位：GitHub artifact 下载（actions/download-artifact）不保留
+            # 权限位，CI 里传到 package job 的二进制全是 0644 —— source 模式
+            # 下 build.py 不复写二进制，于是装配冒烟 "Permission denied"，
+            # 就算跳过冒烟也会打出装上去起不来的包（v3.7.5 实踩）。
+            # 预检在这里直接拦住，别让没有执行权限的产物走到打包。
+            if not os.access(p, os.X_OK):
+                mode = oct(os.stat(p).st_mode & 0o777)
+                problems.append(
+                    f"{name}: 没有可执行权限（mode={mode}）—— artifact 下载会丢权限位，"
+                    f"先 chmod +x {p} 再打包")
+                continue
             ok, why = _elf_check(p, arch)
             size = os.path.getsize(p)
             if not ok:
@@ -2004,7 +2015,12 @@ def assemble(arch, version):
     bin_dir = os.path.join(STAGE_DIR, "app", "bin")
     os.makedirs(bin_dir, exist_ok=True)
     for src in bin_paths(arch):
-        shutil.copy2(src, os.path.join(bin_dir, os.path.basename(src)))
+        dst = os.path.join(bin_dir, os.path.basename(src))
+        shutil.copy2(src, dst)
+        # 无条件补可执行位：copy2 会原样带走源文件的 mode，源若是 artifact
+        # 下载来的 0644（或本地被解压成 0644），进包的二进制就不带 +x。
+        # 包内权限错了只有装到机器上才会暴露（服务起不来），这里兜底。
+        os.chmod(dst, 0o755)
         log(f"    + app/bin/{os.path.basename(src)}  ({os.path.getsize(src):,} B)")
 
     # app/ui: 上游 WebUI（构建时注入）+ 桌面入口 config + 图标

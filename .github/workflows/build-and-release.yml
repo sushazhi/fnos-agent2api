@@ -433,6 +433,17 @@ jobs:
           name: linux-binaries
           path: .local-build/bin
 
+      # artifact 下载**不保留文件权限位**：binaries job 里 rwxr-xr-x 的二进制，
+      # 到这里一律是 rw-r--r--。release 模式靠 build.py 重新解包 + chmod 755
+      # 掩过去了；source 模式只写溯源 sidecar、不复写二进制，于是装配冒烟
+      # 直接 PermissionError（v3.7.5 实踩），就算跳过冒烟也会打出装完起不来的包。
+      # 所以这里无条件把权限位补回来，后续所有步骤（预检 / 冒烟 / 打包）拿到
+      # 的都是可执行文件。
+      - name: Restore executable bits on binaries
+        run: |
+          chmod +x .local-build/bin/*
+          ls -l .local-build/bin
+
       - name: Download fnpack
         run: |
           # 与 build.py 的 FNPACK_VER 保持一致（本地不存在时 build.py 也下这个版本）；
@@ -460,7 +471,8 @@ jobs:
       # 所以这条主要拦的是「面板在别处被悄悄改动」）。
       #
       # 注意它只写 .local-build/、不碰 .local-build/bin —— 二进制来自上面的
-      # Download binaries 步骤（binaries job 的产物），不会被这一步覆盖。
+      # Download binaries 步骤（binaries job 的产物，权限位已由
+      # Restore executable bits on binaries 补回），不会被这一步覆盖。
       # source 模式下这一步会顺带下载 tag 源码（面板的来源），不装 Rust。
       - name: Sync upstream UI + preflight checks
         run: python3 build.py --sync-upstream
