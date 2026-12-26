@@ -288,6 +288,70 @@ class UiPinTest(unittest.TestCase):
             build.check_webui()
 
 
+class ManifestPlatformTest(unittest.TestCase):
+    """分架构打包时 manifest.platform 必须是本架构的取值（x86 / arm）。
+
+    为什么需要它：platform 写错的后果是**静默的** —— fnpack 不校验这个字段，
+    写 arm64、写 all、甚至删掉整行都能打包成功，只有装到真机（或审核看到
+    声明与包内容不符）时才暴露。所以这里把三条硬约束钉住：
+
+      ① arch → platform 的映射（arm64 写 arm，官方没有 arm64 这个值）；
+      ② 未知架构必须当场失败，而不是落到 else 分支把 x86 写成 arm；
+      ③ 包内那一行必须与架构一致（verify_fpk 的判据，纯函数可单测）。
+    """
+
+    def test_arch_platform_mapping(self):
+        self.assertEqual(build.arch_platform("amd64"), "x86")
+        self.assertEqual(build.arch_platform("arm64"), "arm")
+
+    def test_unknown_arch_fails_loudly(self):
+        for bad in ("x86", "arm", "amd86", "", "all"):
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                build.arch_platform(bad)
+
+    @staticmethod
+    def _mf(platform_line):
+        lines = [f"appname = agent2api", "version = 3.6.1", "os_min_version = 1.2.0401"]
+        if platform_line is not None:
+            lines.append(platform_line)
+        return "\n".join(lines) + "\n"
+
+    def test_matching_platform_passes(self):
+        self.assertEqual(build.check_manifest_platform(self._mf("platform = x86"), "amd64"), [])
+        self.assertEqual(build.check_manifest_platform(self._mf("platform = arm"), "arm64"), [])
+
+    def test_wrong_arch_platform_fails(self):
+        for text, arch, want in (
+            (self._mf("platform = all"), "amd64", "x86"),
+            (self._mf("platform = all"), "arm64", "arm"),
+            (self._mf("platform = arm"), "amd64", "x86"),
+            (self._mf("platform = x86"), "arm64", "arm"),
+        ):
+            problems = build.check_manifest_platform(text, arch)
+            self.assertTrue(problems, f"{arch} / {text!r} 应失败")
+            self.assertIn(want, problems[0])
+
+    def test_illegal_enum_fails(self):
+        # arm64 是最常见的错写法：机器架构叫 arm64，但 fnOS 的取值只有 arm。
+        problems = build.check_manifest_platform(self._mf("platform = arm64"), "arm64")
+        self.assertTrue(problems)
+        self.assertIn("arm64", problems[0])
+
+    def test_missing_platform_line_fails(self):
+        problems = build.check_manifest_platform(self._mf(None), "amd64")
+        self.assertTrue(problems)
+        self.assertIn("缺少 platform", problems[0])
+
+    def test_workflow_rewrites_only_platform_and_version(self):
+        """assemble() 里的那两条改写必须只动本行，别把 desc 里的 = 也吃了。"""
+        src = self._mf("platform = all")
+        out = build.re.sub(r"(?m)^platform\s*=.*", "platform = arm", src)
+        parsed = build.manifest_values(out)
+        self.assertEqual(parsed["platform"], "arm")
+        self.assertEqual(parsed["appname"], "agent2api")
+        self.assertEqual(parsed["version"], "3.6.1")
+
+
 class SmokePanelUiTest(unittest.TestCase):
     """装配冒烟的「面板从哪来」：仓库 app/ui 不是完整面板，必须现场装配。
 

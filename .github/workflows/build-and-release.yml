@@ -24,14 +24,14 @@ name: Build and Release Agent2API for fnOS
 #     → `python build.py --fetch-binaries` 下载（GitHub 直连 + 两个加速源兜底）
 #       → 按 build.py 里钉死的 UPSTREAM_BUNDLE_SHA256 校验 → 解包落 .local-build/bin/
 #
-#   mode=source：上游只打了 tag、没发 Release 资产（实测 v3.3.0-beta.5.1：
-#     tag 在、releases 里没有它）
+#   mode=source（仅显式应急覆盖 --force-source，缺官方包的 tag 会被跳过、不会
+#     自动进入这里）：上游只打了 tag、没发 Release 资产（实测 v3.3.0-beta.5.1）
 #     → 本 job 就地编译：cargo build --release --locked -p agent2api-server，
 #       amd64 原生 + arm64 交叉（ubuntu-22.04 + gcc-aarch64-linux-gnu），
 #       产物落 .local-build/bin/；面板由 build.py 从同一 tag 源码就位。
 #
-# 模式由 build.py 的 UPSTREAM_BUNDLE_MODE 决定（tools/bump_upstream.py 升级时按
-# 「该 tag 有没有官方包资产」写入并提交），本 workflow 只问一次：
+# 模式由 build.py 的 UPSTREAM_BUNDLE_MODE 决定（tools/bump_upstream.py 升级时
+# 写入并提交；缺官方包的版本不构建），本 workflow 只问一次：
 #     python3 build.py --print-mode
 # Rust 工具链**只在 source 模式**安装，release 模式的耗时不变。
 #

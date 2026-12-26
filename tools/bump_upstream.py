@@ -35,21 +35,17 @@ README §8 与 docs/upstream-candidates.md 记录了取舍：适配层刻意**�
 等价于「改几个数字 / 哈希」，而不是「合并上游 diff」。这个脚本就是那几个数字的
 搬运工。
 
-产物形态由**上游有没有发官方包**决定（2026-10-31 起）
-----------------------------------------------------
+产物形态由**上游有没有发官方包**决定（2026-10-31 起；2026-12-26 起没包就跳过）
+-----------------------------------------------------------------------------
 上游的发布习惯并不稳定，实测存在**只打了 tag、没有 Release 资产**的版本
-（v3.3.0-beta.5.1：tag 在，releases 里没有它）。旧行为是「这类版本不算可跟进的
-版本」，于是它永远拿不到包；现在改成两条路都走：
+（v3.3.0-beta.5.1：tag 在，releases 里没有它）。现在的规则：
 
-  · tag 的 Release 带两个架构的官方包 + .sha256 → UPSTREAM_BUNDLE_MODE=release，
-    第 3 项按上游 .sha256 资产重新钉哈希（原行为不变）；
-  · 没有官方包（或根本没发 Release）→ UPSTREAM_BUNDLE_MODE=source，第 3 项
-    **不动**（没有包可比，构建期也不看它），二进制的产出交给
-    .github/workflows/build-and-release.yml 的 cargo 步骤（ubuntu-22.04 +
-    aarch64 交叉工具链，glibc ≤ 2.36），面板仍按第 4 项从该 tag 源码重算。
-
-两种模式的产物都发布到本仓库的 Release，所以「上游发了什么」与「我们能装什么」
-不再脱钩。
+  · tag 的 Release 带两个架构的官方包 + 各架构 .sha256 → 才算可跟进的候选，
+    UPSTREAM_BUNDLE_MODE=release，第 3 项按上游 .sha256 资产重新钉哈希；
+  · 没有官方包（或缺任一架构的包 / .sha256）→ **跳过这个 tag，不构建新版**，
+    不会退回 source 模式自己编；自动检查会继续看更早的、带官方包的版本；
+  · --force-source 仍保留为**显式应急覆盖**（官方包装得上但跑不起来时手工钉成
+    source），不是「没包」时的自动退路。
 
 注意：二进制本身**不再由本仓库编译**（source 模式除外）。v3.1.0 起上游官方发布
 Linux 服务端包（agent2api-server-linux-<arch>.tar.gz），本仓库只钉住它的
@@ -65,6 +61,7 @@ sha256，构建时由 build.py 的 fetch_server_bundle() 下载并校验。所�
     python tools/bump_upstream.py --apply --force --force-source
         # 应急：官方包装得上但跑不起来（或想核对源码构建）时，把这一版钉成
         # source 走自编。覆盖结果会写进 build.py 并随提交进入 git，可审计。
+        # 注意：没发官方包的 tag 默认被跳过，不会自动走 source。
     python tools/bump_upstream.py --apply --keep-ui
         # 只更新服务端：二进制往前走，面板保持当前 UPSTREAM_UI_TAG（没有则
         # 保持当前 pin 那一版）。适合上游面板大改、想先升服务端的过渡版本。
@@ -117,11 +114,9 @@ import build  # noqa: E402  （要放在 sys.path 调整之后）
 # 于是每天判定「已是最新」，连 v3.3.0-beta.5（2026-10-29 发布）都进不了候选集，
 # 表现就是「GitHub Actions 检查不到上游更新」。
 #
-# 2026-10-31 起，候选集**不再过滤「没有官方包资产」的 tag**：那个过滤器是
-# 2026-10-30 为绕开 v3.3.0-beta.5.1（有 tag、无 Release）临时加的，代价是
-# 「上游发了什么」与「我们能装什么」脱钩 —— 有修复的版本永远拿不到包。现在
-# 这类版本照常进候选集，改由产物形态（release / source）决定二进制怎么来，
-# 见文件头「产物形态由上游有没有发官方包决定」。
+# 2026-10-31 起候选集不再过滤「没有官方包资产」的 tag，曾把缺包版本自动做成
+# source 构建；2026-12-26 起恢复为**只跟进带完整官方 Linux 包的版本**：缺包的
+# tag 直接跳过（不自动自编），有包才构建新版。见文件头「产物形态」。
 #
 # 表示法：正式版 → (major, minor, patch, 1, ())；预发布 →
 # (major, minor, patch, 0, ((类, 段), …))。于是 3.2.0-beta.2 < 3.2.0，
@@ -192,11 +187,9 @@ def release_assets(rel):
 def has_bundle_assets(names):
     """Release 里是否齐了「两个架构的 Linux 官方包 + 各自的 .sha256」。
 
-    只用来回答「这个 tag 的产物能不能走 release 模式」。注意**不能**拿它当
-    「算不算一个可跟进的版本」：上游从 v3.1.0 才开始发官方 Linux 包，更早的
-    正式版（v2.x、v3.0.x）本来就没有这些资产；而 v3.3.0-beta.5.1 这类「有 tag、
-    没资产」的版本恰恰带着上游的修复。没有资产时走 source 模式（tag 源码自编），
-    不是跳过。
+    这是**可跟进候选**的判据：只有带完整官方包的 tag 才会被构建新版。
+    tag 在、但缺资产（实测 v3.3.0-beta.5.1：releases 里没有它）的版本直接跳过，
+    不再退回 source 模式自编；--force-source 只是显式应急覆盖。
     """
     for arch in ("amd64", "arm64"):
         asset = build.UPSTREAM_BUNDLE_ASSET.format(arch=arch)
@@ -206,21 +199,21 @@ def has_bundle_assets(names):
 
 
 def bundle_available(upstream_tag, token=None):
-    """该 tag 的 Release 里有没有可用的官方包（决定 release / source 模式）。
+    """该 tag 的 Release 里有没有可用的官方包（缺包的 tag 会被跳过）。
 
-    三种结果分得很清，因为「判错模式」的后果是静默的 —— 会把一个本来该用官方包
-    的版本编成源码构建：
+    三种结果分得很清，因为「判错」的后果是静默的：
 
       · Release 存在且两个架构的包 + .sha256 齐全 → True；
-      · 404（这个 tag 没发 Release，实测 v3.3.0-beta.5.1）→ False，走 source；
+      · 404（这个 tag 没发 Release，实测 v3.3.0-beta.5.1）或资产不齐 → False，
+        调用方跳过这个版本（不构建，也不自动走 source）；
       · 其它错误（限流 / 网络 / 仓库迁址）→ **抛出去**，让本次检查失败重来。
-        绝不能把它当成「没有官方包」：那会安静地把产物形态改成源码自编。
+        绝不能把它当成「没有官方包」：那会安静地把一个可跟进版本判成跳过。
     """
     try:
         rel = api_get(f"repos/{build.UPSTREAM_REPO}/releases/tags/{upstream_tag}", token)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            log(f"  [提示] 上游 {upstream_tag} 没有 Release（只有 tag）—— 走 source 模式")
+            log(f"  [提示] 上游 {upstream_tag} 没有 Release（只有 tag）—— 跳过，不构建")
             return False
         raise RuntimeError(f"读取上游 Release {upstream_tag} 失败（HTTP {e.code}）") from e
     return has_bundle_assets(release_assets(rel))
@@ -244,12 +237,14 @@ def tag_exists(tag, token=None):
 def upstream_versions(token=None, allow_prerelease=False):
     """列出上游候选版本号（allow_prerelease 见文件头「跟不跟预发布」）。
 
-    tags 是权威来源 —— 本仓库升级的是「上游 tag 对应的那份产物」。
-    releases 只用来在日志里说明「哪些候选没有官方包」（那些会走 source 模式）。
+    只返回**带完整官方 Linux 服务端包**的版本：tags 是版本来源，releases
+    用来确认该 tag 有没有两个架构的官方包 + .sha256。缺包的 tag（无论正式版
+    还是预发布）直接跳过 —— 不自动走 source 自编，自动检查会看更早的带包版本。
     releases/latest 作兜底（万一上游先发 Release 后补 tag）。
     """
     found = set()
     released = {}   # 版本 -> 该版本的 Release 是否带完整官方包资产
+    no_bundle = set()  # 有 tag 但没有完整官方包的版本（只记日志）
 
     for page in (1, 2):
         try:
@@ -281,31 +276,35 @@ def upstream_versions(token=None, allow_prerelease=False):
             v = parse_ver(t.get("name", ""))
             if not v:
                 continue
-            if v[3] == 1 or allow_prerelease:
+            if v[3] != 1 and not allow_prerelease:
+                continue
+            if released.get(v):
                 found.add(v)
+            else:
+                no_bundle.add(v)
 
     try:
         rel = api_get(f"repos/{build.UPSTREAM_REPO}/releases/latest", token)
         v = parse_ver(rel.get("tag_name", ""))
-        if v and v[3] == 1:
+        if v and (v[3] == 1 or allow_prerelease) and has_bundle_assets(release_assets(rel)):
+            released[v] = True
             found.add(v)
     except Exception as e:  # 404（仓库没有 Release）或限流都不该让检查失败
         log(f"  [提示] 读取 releases/latest 失败，忽略: {e}")
     if not found:
         raise RuntimeError(
             f"未能从上游 {build.UPSTREAM_REPO} 取到任何"
-            f"{'（含预发布）' if allow_prerelease else ''}版本号"
+            f"{'（含预发布）' if allow_prerelease else ''}带官方 Linux 服务端包的版本号"
             "（仓库迁址 / API 限流 / 网络？）"
         )
-    # 只记日志：候选里有几个缺官方包（它们在构建时会走 source 模式）。
-    # 正式版在更早的 v2.x/v3.0.x 时期本来就没有官方包，所以这里只对
-    # 「releases 里登记过但资产不齐」与「tag 完全没进 releases」做说明，
-    # 不做任何过滤。
-    no_bundle = sorted(v for v in found if not released.get(v))
-    if no_bundle:
-        log("  [提示] 以下候选没有官方 Linux 包资产，构建时将走 source 模式（tag 源码自编）："
-            + ", ".join(ver_str(v) for v in no_bundle[:6])
-            + (" …" if len(no_bundle) > 6 else ""))
+    # 只把**比当前 pin 新**的缺包版本写进日志，方便看出「为什么没跟这一版」；
+    # 更早的 v2.x / v3.0.x 本来就没有官方包，不必刷屏。
+    cur = parse_ver(getattr(build, "UPSTREAM_VERSION", "") or "")
+    skipped = sorted(v for v in no_bundle if cur is None or v > cur)
+    if skipped:
+        log("  [提示] 以下更新的版本没有完整官方 Linux 包资产，已跳过（不构建）："
+            + ", ".join(ver_str(v) for v in skipped[:6])
+            + (" …" if len(skipped) > 6 else ""))
     return found
 
 
@@ -804,14 +803,15 @@ def main():
     log(f" 面板 pin: {cur_ui_tag} → {ui_tag}"
         + ("（只更新服务端，面板保持不动）" if ui_tag != upstream_tag else ""))
 
-    # 产物形态由**上游发没发官方包**决定：发了就用官方包（release），没发就从
-    # 该 tag 源码编（source）。这里查不出来（限流/网络）时直接失败，绝不默认
-    # 成 source —— 那会把一个本该用官方包的版本安静地编成源码构建。
+    # 产物形态：只跟进带完整官方 Linux 服务端包的 tag。缺包的版本在
+    # upstream_versions() 里已被跳过；这里再对最终目标 tag 核一次，防止
+    # --upstream-version 显式指定了一个缺包版本（或列举与查询之间资产被删）
+    # 时静默落到 source 自编。缺包 → 直接退出、不改任何文件。
     #
-    # 两个 --force-* 是应急覆盖：官方包装得上但跑不起来时（实测 v3.3.0-beta.5
-    # 的 headless 二进制启动即 panic），可以主动把它钉成 source 走自编；反之
-    # 官方包补发之后也能手动切回 release。覆盖结果同样写进 git，所以「这一版
-    # 为什么没用官方包」在提交历史里看得见。
+    # --force-source / --force-release 保留为**显式应急覆盖**：官方包装得上但
+    # 跑不起来时（实测 v3.3.0-beta.5 的 headless 二进制启动即 panic），可以
+    # 主动把它钉成 source 走自编；反之官方包补发之后也能手动切回 release。
+    # 覆盖结果同样写进 git，所以「这一版为什么没用官方包」在提交历史里看得见。
     override = ""
     if "--force-source" in args:
         override = build.UPSTREAM_MODE_SOURCE
@@ -821,11 +821,15 @@ def main():
         log(f" 产物形态被 --force-{'source' if override == build.UPSTREAM_MODE_SOURCE else 'release'} 覆盖")
         mode = override
     else:
-        mode = (build.UPSTREAM_MODE_RELEASE if bundle_available(upstream_tag, token)
-                else build.UPSTREAM_MODE_SOURCE)
+        if not bundle_available(upstream_tag, token):
+            raise SystemExit(
+                f"ERROR: 上游 {upstream_tag} 未发完整的官方 Linux 服务端包，跳过（不构建新版）。\n"
+                f"  只跟进带官方包的版本；自动检查时这类 tag 不会进入候选集，\n"
+                f"  确实需要源码构建请显式加 --force-source。")
+        mode = build.UPSTREAM_MODE_RELEASE
     log(f" 产物形态: {mode}"
         + ("（上游有官方 Linux 服务端包）" if mode == build.UPSTREAM_MODE_RELEASE
-           else "（上游没有官方包，二进制将由 tag 源码交叉编译）"))
+           else "（--force-source 应急覆盖：二进制将由 tag 源码交叉编译）"))
 
     emit_outputs({
         "update": "true" if update else "false",

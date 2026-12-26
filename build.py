@@ -20,8 +20,9 @@
   * 无 Node worker / 无 Qoder CLI bundle / 无 sharp 原生库 → 无随包 npm 依赖
   * **二进制与面板优先取自上游官方 Release 资产**（agent2api-server-linux-<arch>
     .tar.gz，见 UPSTREAM_BUNDLE_SHA256）：v3.1.0 起上游自己发布 Linux 服务端包，
-    于是不必编 Rust。上游只打 tag、没发资产时（实测 v3.3.0-beta.5.1）自动退到
-    UPSTREAM_BUNDLE_MODE=source：二进制由 CI 用 cargo 交叉编译、面板取自同 tag
+    于是不必编 Rust。上游只打 tag、没发资产的版本（实测 v3.3.0-beta.5.1）会被
+    自动跟进跳过（缺包不构建新版）；UPSTREAM_BUNDLE_MODE=source 仅作显式应急
+    覆盖（--force-source）：二进制由 CI 用 cargo 交叉编译、面板取自同 tag
     源码，两条路共用同一套组装与自检。
   * 上游 WebUI（desktop-tauri/ui，v3.3.0-beta.4 为 218 个文件）不再入库，构建时
     从 .local-build/upstream-bundle-<arch>/ui/ 注入 app/ui/
@@ -189,12 +190,12 @@ UPSTREAM_BUNDLE_SHA256 = {
     "arm64": "e2240b06123b43460464b8f3b13a7801861dea136947ecb28ac8722499fc54a7",
 }
 
-# --- 上游产物形态：有官方包用官方包，没有就从 tag 源码编 ---
+# --- 上游产物形态：默认只用官方包；source 仅作显式应急覆盖 ---
 #
 # 上游的发布习惯并不稳定：多数版本带 Linux 官方包，但也存在**只打了 tag、
 # 没有 Release 资产**的版本（实测 v3.3.0-beta.5.1：tag 在，releases 里没有它）。
-# 这类版本过去直接出不了包 —— 本仓库的取产物逻辑只认官方包的 sha256。
-# 现在把「产物从哪来」显式化成一个开关，两条路都走到同一个组装/自检出口：
+# 自动跟进（tools/bump_upstream.py）只收带完整官方包的 tag，缺包的版本直接
+# 跳过、不构建新版。产物从哪来仍显式化成一个开关，供显式应急覆盖使用：
 #
 #   release（默认）：`--fetch-binaries` 下载 agent2api-server-linux-<arch>.tar.gz，
 #                    按上面钉住的 sha256 校验 → 二进制与面板都来自官方包。
@@ -204,9 +205,9 @@ UPSTREAM_BUNDLE_SHA256 = {
 #                    .local-build/upstream-bundle-<arch>/ui/。两种来源在
 #                    stage_ui() / verify_webui_provenance() 眼里完全一样。
 #
-# 谁改这个值：tools/bump_upstream.py（升级时按目标 tag 有没有官方包资产写死），
-# 以及手工应急。源码模式下 UPSTREAM_BUNDLE_SHA256 不参与任何判定（没有包可比），
-# 面板钉子 UPSTREAM_UI_SHA256 改由 bump 按源码重算后写入。
+# 谁改这个值：tools/bump_upstream.py 正常升级只写 release；只有显式
+# --force-source 才写 source。源码模式下 UPSTREAM_BUNDLE_SHA256 不参与任何
+# 判定（没有包可比），面板钉子 UPSTREAM_UI_SHA256 改由 bump 按源码重算后写入。
 UPSTREAM_MODE_RELEASE = "release"
 UPSTREAM_MODE_SOURCE = "source"
 UPSTREAM_BUNDLE_MODE = "source"
@@ -295,6 +296,20 @@ SERVICE_PORT = 3065
 # 上游二进制名（fngateway 按 runtime.GOARCH 拼接）
 UPSTREAM_BIN = "agent2api-server-linux-{arch}"
 GATEWAY_BIN = "fngateway-linux-{arch}"
+
+# --- manifest.platform：一份 fpk 声明它属于哪类设备 -----------------------------
+#
+# 分架构打包时，包内 manifest 的 platform **必须**按目标架构写，不能沿用仓库
+# manifest 里的 all：
+#   · 应用中心/审核按这一行判断「这个包能不能装在这台 NAS 上」—— 写成 all，
+#     ARM 机型也会收到 x86 包（装得上、跑不起来，只剩一闪而过的
+#     "cannot execute binary file"）；
+#   · 官方 Manifest 文档的取值只有 x86 / arm / all（原 arch 字段已废弃），
+#     所以 arm64 的包写的是 arm，不是 arm64。
+# 仓库 manifest 里那一行只是默认值，打包时由 assemble() 按本表逐个 fpk 改写；
+# verify_fpk() 再回头核包内真的是本架构的那一个值。
+ARCH_PLATFORM = {"amd64": "x86", "arm64": "arm"}
+MANIFEST_PLATFORMS = ("x86", "arm", "all")
 
 # --- 随包上游 WebUI ---
 # 上游仓库 desktop-tauri/ui/ 下的全部文件（v3.3.0-beta.4：218 个）原样进 app/ui/。
@@ -546,6 +561,49 @@ def check_manifest_values(text):
                     f"包内只会保留前 {i} 个字符（当前共 {len(val)} 个）。"
                     f"请改写该值（例如去掉 HTML 实体 &lt; &gt; &amp;）"
                 )
+    return problems
+
+
+def arch_platform(arch):
+    """某个目标架构对应的 manifest.platform 取值（x86 / arm）。
+
+    校验入参是刻意的：调用方手里一般是 ``--arch`` 的字符串，拼错（"amd86"）
+    若默默落到 else 分支，就会把 x86 的包声明成 arm —— 审核和真机安装都
+    看不出区别，只有装错机器才发现。宁可在组装时直接失败。
+    """
+    try:
+        return ARCH_PLATFORM[arch]
+    except KeyError:
+        raise SystemExit(
+            f"ERROR: 未知目标架构 {arch!r}，合法值只有 {', '.join(ARCH_PLATFORM)}"
+            f"（manifest.platform 与之对应：{', '.join(f'{a}→{p}' for a, p in ARCH_PLATFORM.items())}）"
+        )
+
+
+def check_manifest_platform(text, arch):
+    """核**会被 fnpack 打出去的那份 manifest** 的 platform 行是本架构的值。
+
+    与 check_manifest_values() 同一条理由：这两件事一旦不对，都要等装到机器上
+    才发现。三处都查：
+      ① 键必须存在（删掉整行时 fnpack 不报错，包就退化成「平台未知」）；
+      ② 值必须是 x86 / arm / all 之一（fnpack 不校验枚举，写 arm64 也会照常打包）；
+      ③ 分架构打包时必须等于 arch_platform(arch) —— 这是本函数存在的理由。
+    """
+    want = arch_platform(arch)
+    problems = []
+    vals = manifest_values(text)
+    if "platform" not in vals:
+        problems.append("manifest 缺少 platform 行（应显式声明本包所属平台，便于审核与安装侧判断）")
+    elif vals["platform"] not in MANIFEST_PLATFORMS:
+        problems.append(
+            f"manifest.platform={vals['platform']!r} 不是合法取值，只能是 "
+            f"{' / '.join(MANIFEST_PLATFORMS)}（arm64 的包要写 arm，官方没有 arm64 这个值）"
+        )
+    elif vals["platform"] != want:
+        problems.append(
+            f"manifest.platform={vals['platform']!r} 与本包架构 {arch} 不符，"
+            f"应为 {want!r}（另一架构的机器会装上一个跑不起来的包）"
+        )
     return problems
 
 
@@ -2042,21 +2100,30 @@ def assemble(arch, version):
             sys.exit(1)
         shutil.copy2(src, os.path.join(STAGE_DIR, f))
 
-    # manifest: 写回版本，并把 platform 落到**本架构**（每个 fpk 只装一个架构的
-    # 二进制，声明成 all 会让另一种架构也能装上一个跑不起来的包）。
-    with open(os.path.join(PROJECT_DIR, "manifest"), "r", encoding="utf-8") as f:
+    # manifest: 写回版本，并把 platform 落到**本架构**的固定取值（见 ARCH_PLATFORM）。
+    # 每个 fpk 只装一个架构的二进制，声明成 all 会让另一种架构也能装上一个
+    # 跑不起来的包，审核侧也失去判断依据。改写走 arch_platform() 的硬映射，
+    # 不再用条件表达式 —— 后者在 --arch 取值意外时会静默把 x86 写成 arm。
+    mf_path = os.path.join(PROJECT_DIR, "manifest")
+    with open(mf_path, "r", encoding="utf-8") as f:
         mf = f.read()
     mf = re.sub(r"(?m)^version\s*=.*", f"version = {version}", mf)
-    mf = re.sub(r"(?m)^platform\s*=.*", f"platform = {'x86' if arch == 'amd64' else 'arm'}", mf)
+    mf = re.sub(r"(?m)^platform\s*=.*", f"platform = {arch_platform(arch)}", mf)
+    if not re.search(r"(?m)^platform\s*=", mf):
+        # 仓库 manifest 若被人删了整行，fnpack 不会报错，包就退化成「平台未知」。
+        problems = ["manifest 缺少 platform 行，无法按架构声明本包"]
+    else:
+        problems = []
 
-    problems = check_manifest_values(mf)
+    problems += check_manifest_values(mf)
     if problems:
-        log("  ERROR: manifest 取值会被 fnpack 截断，已中止：")
+        log("  ERROR: manifest 值不合法，已中止：")
         for p in problems:
             log(f"    - {p}")
         sys.exit(1)
     with open(os.path.join(STAGE_DIR, "manifest"), "w", encoding="utf-8") as f:
         f.write(mf)
+    log(f"    + manifest  platform = {arch_platform(arch)}  (arch {arch})")
 
     # 上游署名与许可。**2026-10-24 起上游是 AGPL-3.0**（v3.3.0-beta.2 之前是
     # MIT + 使用声明），所以这里按 AGPL 的义务写：随包附许可全文（同目录
@@ -2450,7 +2517,8 @@ def verify_fpk(fpk_path, arch):
 
         # 包内 manifest 必须与 stage 逐值一致（fnpack 会静默截断含 ';' 的取值）
         try:
-            packed_vals = manifest_values(t.extractfile("manifest").read().decode("utf-8"))
+            packed_bytes = t.extractfile("manifest").read().decode("utf-8")
+            packed_vals = manifest_values(packed_bytes)
             with open(os.path.join(STAGE_DIR, "manifest"), "r", encoding="utf-8") as sf:
                 stage_vals = manifest_values(sf.read())
             for key, want in stage_vals.items():
@@ -2460,6 +2528,13 @@ def verify_fpk(fpk_path, arch):
                                 f"（{len(want)} 字符 → "
                                 f"{'缺失' if got is None else str(len(got)) + ' 字符'}）")
                     ok = False
+            # 「与 stage 一致」只证明没被截断，证明不了值是对的：stage 若错，
+            # 两边一起错。所以按本架构的期望值再核一次**包内**那一行 ——
+            # 这是审核与安装侧唯一能看见的平台声明。
+            platform_msgs = check_manifest_platform(packed_bytes, arch)
+            if platform_msgs:
+                msgs += [f"包内 {p}" for p in platform_msgs]
+                ok = False
         except Exception as e:
             msgs.append(f"manifest 取值比对失败: {e}")
             ok = False
@@ -2524,6 +2599,8 @@ def main():
     log(f" 版本: {version}   架构: {', '.join(arches)}")
     log(f" 上游: {UPSTREAM_REPO} {UPSTREAM_TAG}  ({upstream_mode()})")
     log(f" 平台: {platform.system()}")
+    log(" manifest.platform: "
+        + " / ".join(f"{a} → {arch_platform(a)}" for a in arches))
     log("=" * 46)
 
     if args.fetch_source:
@@ -2651,7 +2728,8 @@ def main():
         final = os.path.join(PROJECT_DIR, f"{APP_NAME}-{version}-{a}.fpk")
         shutil.move(raw, final)
         size = os.path.getsize(final) / 1024 / 1024
-        log(f"  ✅ {os.path.basename(final)}  ({size:.1f} MB)  自检通过")
+        log(f"  ✅ {os.path.basename(final)}  ({size:.1f} MB)  自检通过"
+            f"（platform = {arch_platform(a)}）")
 
     log("")
     log("=" * 46)

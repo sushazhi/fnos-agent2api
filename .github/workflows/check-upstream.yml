@@ -23,16 +23,16 @@ name: Check upstream and release
 # 里挑候选；pin 是预发布（当前 3.3.0-beta.5 就是）就让预发布也进候选集。
 # 上游发出 3.3.0 正式版后自动升过去，频道随之收回。
 #
-# ── 产物形态（2026-10-31 起）─────────────────────────────────
-# 候选集**不再**要求「必须有 Linux 官方包资产」。上游存在只打 tag、没发 Release
-# 的版本（实测 v3.3.0-beta.5.1：tag 在，releases 里没有它），旧规则会把这类
-# 版本直接跳过 —— 于是带修复的版本永远拿不到包。现在这类版本照常跟进，
-# 只是产物形态变成 source：二进制由 build-and-release.yml 的就地 cargo 步骤从
-# 该 tag 源码交叉编译，面板从同 tag 源码取，两个架构的 sha256 则**不动**
-# （没有包可比）。判定与写入都发生在 bump 里（bump_upstream.bundle_available），
-# 结果写进 build.py 的 UPSTREAM_BUNDLE_MODE 并随提交进入 git，所以「这一版是
-# 官方包还是自编」在历史里可审计；下游 workflow 只问 `build.py --print-mode`。
-# 查不出「有没有官方包」（限流/网络）时 bump **直接失败**，不会默认成 source。
+# ── 产物形态（2026-12-26 起：缺官方包就跳过）───────────────────
+# 候选集**只收带完整官方 Linux 包的 tag**（两个架构的 agent2api-server-linux-<arch>
+# .tar.gz + 同名 .sha256）。上游存在只打 tag、没发 Release 的版本（实测
+# v3.3.0-beta.5.1：tag 在，releases 里没有它）—— 这类缺包版本直接跳过，**不**
+# 自动走 source 自编；自动检查会继续看更早的、有包的版本，有包才构建新版。
+# 判定与写入都发生在 bump 里（bump_upstream.bundle_available / upstream_versions），
+# 结果写进 build.py 的 UPSTREAM_BUNDLE_MODE 并随提交进入 git，下游 workflow
+# 只问 `build.py --print-mode`。`force_source` 手工输入仍保留为显式应急覆盖
+# （官方包装得上但跑不起来时用），不是缺包时的自动退路。
+# 查不出「有没有官方包」（限流/网络）时 bump **直接失败**，不会把它当成缺包跳过。
 #
 # ── 为什么是独立的 workflow，而不是往 build-and-release.yml 里塞一个 job ──
 # GitHub 有一条硬规则：**用内置 GITHUB_TOKEN 推送 tag，不会触发其它
@@ -92,7 +92,7 @@ on:
         type: boolean
         default: false
       force_source:
-        description: '应急：强制这一版用源码构建（官方包装得上但跑不起来时用）'
+        description: '应急：强制这一版用源码构建（仅官方包装得上但跑不起来时手工勾选；缺官方包的 tag 默认跳过，不自动自编）'
         type: boolean
         default: false
       keep_ui:
@@ -164,11 +164,11 @@ jobs:
       # 后面的提交就不会发生。逻辑放在 tools/bump_upstream.py 里而不是写进 YAML，
       # 是为了本地能直接复现、能单测（README §3.5 的手工升级步骤已被这一步取代）。
       #
-      # 这一步需要联网：查 GitHub API、拉上游 tag 源码（自证 tag + 源码模式下面板
-      # 的来源）；release 模式还要下载上游官方包与两个 <asset>.sha256 资产。
+      # 这一步需要联网：查 GitHub API、拉上游 tag 源码（自证 tag）；release
+      # 模式还要下载上游官方包与两个 <asset>.sha256 资产。
       # release 模式下任一架构的 .sha256 取不到就硬失败，不会带着旧哈希往下走；
-      # 连「该 tag 有没有官方包」都查不出来时也直接失败（见文件头），绝不默认
-      # 成 source 模式 —— 那会把本该用官方包的版本安静地编成自编二进制。
+      # 连「该 tag 有没有官方包」都查不出来时也直接失败（见文件头）。缺官方包的
+      # tag 会被跳过，不会自动退回 source 自编。
       - name: Check upstream, bump pins and manifest
         id: check
         env:
