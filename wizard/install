@@ -1,18 +1,18 @@
 [
   {
-    "stepTitle": "🚀 欢迎使用 Agent2API 网关",
+    "stepTitle": "🚀 Agent2API 网关",
     "items": [
       {
         "type": "tips",
-        "helpText": "把多个 <b>AI 客户端账号</b>包装成 <b>OpenAI 兼容 API</b>（上游 agent2api），自带官方 Web 控制台。<br>适配 WorkBuddy、小浣熊、CatPaw、AutoClaw、Qoder、Cline、CodeArts、Trae、智谱清言等（多家含国内 / 国际版），另支持<b>自定义提供商</b>。"
+        "helpText": "把多个 <b>AI 客户端账号</b>（WorkBuddy、Qoder、Cline、Trae 等，另支持自定义）统一成 <b>OpenAI 兼容 API</b>。"
       },
       {
         "type": "tips",
-        "helpText": "🖥️ <b>控制台</b>（统一网关，仅管理员）：账号、模型、API 密钥、日志、请求报表与测试台，<b>无需另设登录密码</b>。<br>🔌 <b>下游接入</b>：<code>http://&lt;飞牛IP&gt;:3065/v1</code>，任意 OpenAI SDK 直连（网关路径仅供面板自身使用，外部客户端连不通）。"
+        "helpText": "控制台复用飞牛登录态，仅管理员可访问；下游接入 <code>http://&lt;飞牛IP&gt;:3065/v1</code>，任意 OpenAI SDK 直连。"
       },
       {
         "type": "tips",
-        "helpText": "🧩 单文件静态二进制，<b>无需 Docker、无需 Node.js 运行时</b>，安装即可用。<br>⚠️ 需自备已获授权的账号；凭据在应用数据目录中<b>以明文存储</b>，请勿在多人共享的设备上使用。"
+        "helpText": "⚠️ 账号凭据以<b>明文</b>保存在应用数据目录，请勿在共享设备上使用。"
       }
     ]
   }
