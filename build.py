@@ -109,7 +109,7 @@ APP_NAME = "agent2api"
 #  v3.0.8，而 3.0.8 < 3.3.0-beta.4 恒成立，于是每天判定「已是最新」，
 #  beta.5 根本进不了候选集 —— 就是「Actions 检查不到上游更新」的真因。）
 UPSTREAM_REPO = "aimod-cc/Agent2API"
-UPSTREAM_VERSION = "3.7.7"
+UPSTREAM_VERSION = "3.7.8"
 UPSTREAM_TAG = f"v{UPSTREAM_VERSION}"
 
 # --- 面板 pin：可以独立于二进制 pin（「只更新服务端」）-----------------------
@@ -186,8 +186,8 @@ UPSTREAM_URLS = upstream_urls()
 # 升级上游时由 tools/bump_upstream.py 连同版本号一起改写。
 UPSTREAM_BUNDLE_ASSET = "agent2api-server-linux-{arch}.tar.gz"
 UPSTREAM_BUNDLE_SHA256 = {
-    "amd64": "7da0d17788e235e7608e483b230812b4dd83123c84e05e0ed5223d9139e735f1",
-    "arm64": "709179fe79d6a4c7030b5ddbec60e8b92bbf2e16cd6639ba24bcf9fd82e34a0b",
+    "amd64": "6a2f166c3af0a72dd43f006c88cf1de0cd7e842b63d3657ea53f5c02dba209eb",
+    "arm64": "53b9ca688d11dfd43f0ee6b8ab6938e5ffc9248500d2ed998eed6ec7f33146d5",
 }
 
 # --- 上游产物形态：默认只用官方包；source 仅作显式应急覆盖 ---
@@ -266,7 +266,7 @@ def bundle_urls(arch, tag=None):
     )
 
 
-# 上游 WebUI（desktop-tauri/ui/）的确定性树哈希 —— 302 个文件，排除本项目自己
+# 上游 WebUI（desktop-tauri/ui/）的确定性树哈希 —— 294 个文件，排除本项目自己
 # 加的 config / images/。算法见 tree_hash()。
 #
 # 它钉的是 **upstream_ui_tag() 那棵面板树**：UPSTREAM_UI_TAG 为空时就是
@@ -276,7 +276,7 @@ def bundle_urls(arch, tag=None):
 # 这是一个**漂移探针**：取上游面板后按此哈希核对，本地也核对已提交的副本。
 # 上游若改动面板（哪怕只改一个字节），这里立刻构建期失败，逼我们人工确认
 # 「面板形态是否还是 fngateway 能改写的那一种」，而不是等到真机上白屏才发现。
-UPSTREAM_UI_SHA256 = "b8bfd14d09aa0512393052de98958744bc3da76fc077740c0f8abef4386a6b72"
+UPSTREAM_UI_SHA256 = "764df3472dc75d8c4f7cac693d35e7787eaf14205e7c3a955f87d7cbd1e19185"
 
 # app/ui 下属于本项目、**不属于**上游 WebUI 的条目（同步时不能被上游覆盖）。
 #
